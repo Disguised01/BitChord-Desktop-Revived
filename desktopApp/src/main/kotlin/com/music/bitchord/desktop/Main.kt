@@ -1,5 +1,6 @@
 package com.music.bitchord.desktop
 
+import com.music.bitchord.desktop.connect.DesktopConnect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import com.music.bitchord.ui.LocalLyricAnimationAllowed
@@ -78,6 +79,7 @@ fun main() {
         durationNanos = System.nanoTime() - bootstrapStarted,
     )
     try { desktopMain(welcomeLaunch, playbackService) } finally {
+        DesktopConnect.close()
         playbackService.close()
         DesktopApplicationResources.close()
     }
@@ -100,6 +102,8 @@ private fun desktopMain(
         startup.awaitInteractive()
         playbackService.startRestoring()
         backgroundReady = true
+        // Phones on this network that can play through this computer (BitChord Connect).
+        DesktopConnect.start(playbackService)
         withContext(Dispatchers.IO) {
             runCatching { DesktopPresence.install(DesktopApplicationResources.owner) }
                 .onFailure { DesktopTrackLog.log("presence initialization failed: ${it.javaClass.simpleName}") }

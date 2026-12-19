@@ -40,7 +40,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.ui.icons.BitChordIcons
+import com.music.bitchord.desktop.connect.ConnectDevice
+import com.music.bitchord.desktop.connect.ConnectPairing
+import com.music.bitchord.desktop.connect.DesktopConnect
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
@@ -90,6 +94,7 @@ internal fun DesktopIntegrationsDialog(
             SpotifySection(spotifyConnected, onOpenSpotify, onDisconnectSpotify)
             DiscordSection(song, onOpenDiscordToken, onChoose = { choosing = it }, onEdit = { editing = it })
             ScrobblingSection(onOpenLastfm, onOpenListenBrainz, onEdit = { editing = it })
+            ConnectSection()
         }
         DesktopCardRule()
         Row(
@@ -626,6 +631,78 @@ private class DiscordField(
     val initial: () -> String,
     val onSave: (String) -> Unit,
 )
+
+/**
+ * BitChord Connect: phones on this network that can play through this computer. A phone found here
+ * is paired by comparing a six-digit code on both screens; after that it reconnects by itself.
+ */
+@Composable
+private fun ConnectSection() {
+    val manager = DesktopConnect.manager ?: return
+    val snapshot by manager.snapshot.collectAsState()
+    // Looking for phones is cheap but not free: only while this is on screen.
+    LaunchedEffect(snapshot.enabled) {
+        while (snapshot.enabled) {
+            manager.rescan()
+            delay(10_000)
+        }
+    }
+    val pairing = snapshot.pairing
+    PanelGroup(
+        header = "BitChord Connect",
+        footer = "Play your phone's queue on this computer and control it from the phone. " +
+            "Open BitChord on the phone, on the same Wi-Fi or hotspot, then pick it here. " +
+            "Only YouTube Music tracks can play here. Seen by other phones as \"${snapshot.name}\".",
+    ) {
+        PanelSwitchRow(
+            title = "Connect",
+            subtitle = if (snapshot.enabled) "Looking for phones on this network" else "Off",
+            checked = snapshot.enabled,
+            onCheckedChange = manager::setEnabled,
+        )
+        if (snapshot.enabled) {
+            if (pairing != null) {
+                PanelActionRow(
+                    title = pairingTitle(pairing),
+                    subtitle = pairingDetail(pairing),
+                    destructive = false,
+                    onClick = manager::cancelPairing,
+                )
+            }
+            snapshot.devices.forEach { device ->
+                PanelActionRow(
+                    title = device.name,
+                    subtitle = deviceDetail(device),
+                    destructive = false,
+                    onClick = { if (device.paired) manager.forget(device.id) else manager.pair(device.id) },
+                )
+            }
+        }
+    }
+}
+
+private fun pairingTitle(pairing: ConnectPairing): String = when (pairing.status) {
+    ConnectPairing.Status.CONNECTING -> "Connecting to ${pairing.name}…"
+    ConnectPairing.Status.WAITING -> "Pairing with ${pairing.name}"
+    ConnectPairing.Status.PAIRED -> "Paired with ${pairing.name}"
+    ConnectPairing.Status.DECLINED -> "${pairing.name} said no"
+    ConnectPairing.Status.FAILED -> "Couldn't pair with ${pairing.name}"
+}
+
+private fun pairingDetail(pairing: ConnectPairing): String = when (pairing.status) {
+    ConnectPairing.Status.WAITING -> {
+        val code = pairing.code.orEmpty().chunked(3).joinToString(" ")
+        "Code $code. Accept on the phone if it shows the same code. Click to cancel."
+    }
+    ConnectPairing.Status.CONNECTING -> "Click to cancel."
+    else -> pairing.message?.takeIf { it.isNotBlank() }?.let { "$it. Click to dismiss." } ?: "Click to dismiss."
+}
+
+private fun deviceDetail(device: ConnectDevice): String = when {
+    device.paired && device.connected -> "Connected. Click to forget this phone."
+    device.paired -> "Paired, not found on this network. Click to forget this phone."
+    else -> "Found on this network. Click to pair."
+}
 
 @Composable
 private fun PanelGroup(

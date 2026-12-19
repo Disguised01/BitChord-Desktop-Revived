@@ -179,12 +179,12 @@ internal class DesktopPlaybackService(
         persistence.saveQueue(liveQueue.value.songs, liveQueue.value.index)
     }
 
-    private fun adopt(song: Song, playWhenReady: Boolean = true) {
+    private fun adopt(song: Song, playWhenReady: Boolean = true, startAtMs: Long = 0L) {
         selectedSong.value = song
         history.value = (listOf(song) + history.value.filterNot { it.videoId == song.videoId }).take(50)
         persistQueue()
         persistence.saveHistory(history.value)
-        engine.load(song, playWhenReady)
+        engine.load(song, playWhenReady, startAtMs)
         scope.launch { DesktopScrobbling.updateNowPlaying(song) }
     }
 
@@ -315,6 +315,40 @@ internal class DesktopPlaybackService(
             persistence.saveString("volume", volume.toString())
             engine.setVolume(volume)
         }
+    }
+
+    // ---- BitChord Connect: a phone playing its queue through this computer -------------------------
+    // The phone's queue is the one played, in the phone's order. None of these touch this
+    // computer's own shuffle or repeat preferences except where the phone asked for that.
+
+    /** The phone's "play this here". */
+    fun connectLoad(songs: List<Song>, index: Int, positionMs: Long, playing: Boolean) = transport {
+        if (songs.isEmpty() || DesktopListenTogether.state.value.controlsLocked) return@transport
+        liveQueue.value = DesktopQueue.startingAt(songs, index).trimmed()
+        liveQueue.value.current?.let { adopt(it, playing, positionMs.coerceAtLeast(0L)) }
+    }
+
+    /** The phone's queue jump to [target], an index into [liveQueue]. */
+    fun connectJump(target: Int) = transport {
+        if (DesktopListenTogether.state.value.controlsLocked) return@transport
+        val current = liveQueue.value
+        if (target !in current.songs.indices) return@transport
+        liveQueue.value = current.jumpTo(target)
+        liveQueue.value.current?.let { adopt(it) }
+    }
+
+    /** What the phone now says comes after the track playing here; what played before stays. */
+    fun connectUpcoming(upcoming: List<Song>) = transport {
+        val current = liveQueue.value
+        if (current.current == null) return@transport
+        liveQueue.value = current.copy(songs = current.songs.take(current.index + 1) + upcoming)
+        persistQueue()
+    }
+
+    /** The shuffle flag alone: the phone's new order arrives as its queue. */
+    fun connectShuffleFlag(enabled: Boolean) = transport {
+        persistence.saveBoolean("shuffle", enabled)
+        shuffleState.value = enabled
     }
 
     fun close() {
